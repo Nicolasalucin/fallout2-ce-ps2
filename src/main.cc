@@ -83,21 +83,41 @@ int falloutMain(int argc, char** argv)
         return 1;
     }
 
-#ifdef PS2_DEV_SMOKE_TEST
+#if defined(PS2_DEV_SMOKE_TEST) && !defined(PS2_DEV_SMOKE_MVE)
     /* F6: the smoke harness (ps2_smoke.cc) replaces the intro movies and the
      * main menu loop with a scripted suite driving the same entry points.
      * It always terminates the process through exit(). */
     return ps2_smoke_main();
 #endif
 
+#if defined(PS2_DEV_SMOKE_TEST) && defined(PS2_DEV_SMOKE_MVE)
+    /* MVE smoke build: fall through to the real boot flow below. The tick in
+     * ps2_smoke.cc cuts iplogo/intro after 150 frames each and then leaves
+     * the real main menu loop. */
+    ps2_smoke_boot_begin();
+#endif
+
     // SFALL: Allow to skip intro movies
     int skipOpeningMovies;
     configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, SFALL_CONFIG_SKIP_OPENING_MOVIES_KEY, &skipOpeningMovies);
+
+#if defined(PS2_DEV_SMOKE_TEST) && defined(PS2_DEV_SMOKE_MVE)
+    /* The real boot-flow smoke always plays iplogo/intro regardless of the
+     * test configuration's SkipOpeningMovies setting. */
+    skipOpeningMovies = 0;
+#endif
+
     if (skipOpeningMovies < 1) {
         gameMoviePlay(MOVIE_IPLOGO, GAME_MOVIE_FADE_IN);
         gameMoviePlay(MOVIE_INTRO, 0);
+#if !defined(PS2_DEV_SMOKE_MVE)
         gameMoviePlay(MOVIE_CREDITS, 0);
+#endif
     }
+
+#if defined(PS2_DEV_SMOKE_TEST) && defined(PS2_DEV_SMOKE_MVE)
+    ps2_smoke_boot_movies_done();
+#endif
 
     if (mainMenuWindowInit() == 0) {
 #ifdef __PS2__
@@ -115,6 +135,10 @@ int falloutMain(int argc, char** argv)
 
             mouseShowCursor();
             int mainMenuRc = mainMenuWindowHandleEvents();
+#if defined(PS2_DEV_SMOKE_TEST) && defined(PS2_DEV_SMOKE_MVE)
+            /* Logs MENU_LOOP_OK and terminates with the suite verdict. */
+            ps2_smoke_boot_menu_result(mainMenuRc);
+#endif
             mouseHideCursor();
 
             switch (mainMenuRc) {
@@ -233,6 +257,11 @@ int falloutMain(int argc, char** argv)
                 break;
             }
         }
+    } else {
+#if defined(PS2_DEV_SMOKE_TEST) && defined(PS2_DEV_SMOKE_MVE)
+        /* mainMenuWindowInit() failed: no menu to verify, fail the smoke. */
+        ps2_smoke_boot_menu_result(-1);
+#endif
     }
 
     // NOTE: Uninline.

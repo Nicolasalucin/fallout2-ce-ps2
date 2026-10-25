@@ -34,6 +34,35 @@ typedef struct MveHeader {
 } MveHeader;
 #pragma pack()
 
+/* MVE chunk headers and payloads are only 2-byte aligned: the file header is
+ * 30 bytes and several chunk sizes are not multiples of 4. The R5900 raises
+ * AdEL/AdES on a misaligned 32/16-bit load, so every multi-byte access to the
+ * movie stream goes through memcpy (the compiler lowers these to unaligned-
+ * safe instructions). */
+static inline unsigned int get_unaligned_u32(const void* ptr)
+{
+    unsigned int value;
+    memcpy(&value, ptr, sizeof(value));
+    return value;
+}
+
+static inline unsigned short get_unaligned_u16(const void* ptr)
+{
+    unsigned short value;
+    memcpy(&value, ptr, sizeof(value));
+    return value;
+}
+
+static inline void put_unaligned_u32(void* ptr, unsigned int value)
+{
+    memcpy(ptr, &value, sizeof(value));
+}
+
+static inline void put_unaligned_u16(void* ptr, unsigned short value)
+{
+    memcpy(ptr, &value, sizeof(value));
+}
+
 static void MVE_MemInit(MveMem* mem, unsigned int size, void* ptr);
 static void MVE_MemFree(MveMem* mem);
 static int _sub_4F4B5();
@@ -604,7 +633,7 @@ static unsigned char* ioNextRecord()
         return nullptr;
     }
 
-    io_next_hdr = *(unsigned int*)(buf + (io_next_hdr & 0xFFFF));
+    io_next_hdr = get_unaligned_u32(buf + (io_next_hdr & 0xFFFF));
 
     return buf;
 }
@@ -674,7 +703,7 @@ LABEL_5:
     }
 
     while (1) {
-        v5 = *(unsigned int*)((unsigned char*)v1 + v0);
+        v5 = get_unaligned_u32((unsigned char*)v1 + v0);
         v1 = (unsigned short*)((unsigned char*)v1 + v0 + 4);
         v0 = v5 & 0xFFFF;
 
@@ -697,7 +726,7 @@ LABEL_5:
             } else {
                 v7 = (v1[1] & 0x04) >> 2;
             }
-            v8 = *(unsigned int*)((unsigned char*)v1 + 6);
+            v8 = get_unaligned_u32((unsigned char*)v1 + 6);
             if ((v5 >> 24) == 0) {
                 v8 &= 0xFFFF;
             }
@@ -1177,10 +1206,10 @@ static int _MVE_sndAdd(unsigned char* dest, unsigned char** src_ptr, int a3, int
 
     if (!_snd_comp) {
         if (a5) {
-            v9 = *(unsigned short*)src;
+            v9 = get_unaligned_u16(src);
             src += 2;
 
-            *(unsigned short*)dest = v9;
+            put_unaligned_u16(dest, v9);
             v10 = (unsigned short*)(dest + 2);
             v11 = a3 - 2;
         } else {
@@ -1195,10 +1224,10 @@ static int _MVE_sndAdd(unsigned char* dest, unsigned char** src_ptr, int a3, int
     }
 
     if (a5) {
-        v12 = *(unsigned int*)src;
+        v12 = get_unaligned_u32(src);
         src += 4;
 
-        *(unsigned int*)dest = v12;
+        put_unaligned_u32(dest, v12);
         v13 = (unsigned short*)(dest + 4);
         v14 = a3 - 4;
     } else {
@@ -1508,7 +1537,7 @@ static void _nfPkDecomp(unsigned char* a1, unsigned char* a2, int a3, int a4, in
                             byte = *a2++;
                             v13 = word_51F418[byte];
                         } else {
-                            v13 = *(unsigned short*)a2;
+                            v13 = get_unaligned_u16(a2);
                             a2 += 2;
                         }
 
@@ -2337,7 +2366,7 @@ static void _nfPkDecomp(unsigned char* a1, unsigned char* a2, int a3, int a4, in
                         value1 = byte | (byte << 8) | (byte << 16) | (byte << 24);
                         value2 = value1;
                     } else {
-                        byte = *(unsigned short*)a2;
+                        byte = get_unaligned_u16(a2);
                         a2 += 2;
                         value1 = byte | (byte << 16);
                         value2 = value1;

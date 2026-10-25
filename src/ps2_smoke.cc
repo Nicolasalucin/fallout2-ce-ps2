@@ -58,9 +58,12 @@ extern "C" {
 #include "fps_limiter.h"
 #include "game.h"
 #include "game_config.h"
+#include "game_movie.h"
 #include "game_mouse.h"
 #include "game_sound.h"
 #include "input.h"
+#include "movie.h"
+#include "movie_lib.h"
 #include "kb.h"
 #include "loadsave.h"
 #include "mainmenu.h"
@@ -172,6 +175,20 @@ static const char* const s_part2_maps[] = {
 static bool s_active;
 static bool s_run_part1 = true;
 static bool s_run_part2 = true;
+
+/* Set by showSplash() only after the image was decoded and presented. The
+ * real boot-flow smoke (PS2_DEV_SMOKE_MVE) asserts this before the movies. */
+static bool s_splash_shown;
+
+void ps2_smoke_splash_shown(void)
+{
+    s_splash_shown = true;
+}
+
+int ps2_smoke_splash_was_shown(void)
+{
+    return s_splash_shown ? 1 : 0;
+}
 
 /* PS2_SMOKE_FAST marker: run only the frontend -> boot -> save/load spine,
  * skipping the UI tour, preferences sweep and combat acts. Used to bisect
@@ -1710,6 +1727,236 @@ static void smoke_final_verdict(void)
     exit(s_fail_count == 0 ? 0 : 1);
 }
 
+#if defined(PS2_DEV_SMOKE_MVE)
+/* ---- Real boot-flow smoke (splash -> iplogo -> intro -> menu) ---- */
+
+#define SMOKE_MVE_MIN_FRAMES 150
+#define SMOKE_MVE_MAX_CUT_FRAMES 200
+#define SMOKE_MVE_PROGRESS_FRAMES 50
+#define SMOKE_MVE_MOVIE_TIMEOUT_MS 90000u
+#define SMOKE_BOOT_TIMEOUT_MS 180000u
+#define SMOKE_MENU_DWELL_MS 1200u
+
+enum {
+    SMOKE_BOOT_IDLE = 0,
+    SMOKE_BOOT_MOVIES,
+    SMOKE_BOOT_MENU,
+    SMOKE_BOOT_DONE,
+};
+
+static bool s_boot_active;
+static int s_boot_stage;
+static unsigned int s_boot_start;
+static int s_boot_serial;
+static const char* s_boot_movie_name;
+static unsigned int s_boot_movie_start;
+static int s_boot_last_logged_frames;
+static bool s_boot_cut_sent;
+static bool s_boot_release_pending;
+static bool s_boot_iplogo_ok;
+static bool s_boot_intro_ok;
+static bool s_boot_menu_seen;
+static unsigned int s_boot_menu_start;
+static bool s_boot_menu_exit_sent;
+
+static bool smoke_boot_is_movie(const char* name, const char* expected)
+{
+    return name != NULL && strcmp(name, expected) == 0;
+}
+
+static void smoke_boot_abort(void)
+{
+    s_boot_active = false;
+    smoke_final_verdict();
+}
+
+void ps2_smoke_boot_begin(void)
+{
+    unsigned int now = ps2_time_ms();
+
+    s_active = false;
+    s_boot_active = true;
+    s_boot_stage = SMOKE_BOOT_MOVIES;
+    s_boot_start = now;
+    s_boot_serial = ps2_smoke_game_movie_serial();
+    s_boot_movie_name = NULL;
+    s_boot_movie_start = now;
+    s_boot_last_logged_frames = 0;
+    s_boot_cut_sent = false;
+    s_boot_release_pending = false;
+    s_boot_iplogo_ok = false;
+    s_boot_intro_ok = false;
+    s_boot_menu_seen = false;
+    s_boot_menu_start = 0;
+    s_boot_menu_exit_sent = false;
+
+    SMOKE_LOG("BOOT: real flow (splash -> iplogo -> intro -> main menu)");
+    if (ps2_smoke_splash_was_shown()) {
+        SMOKE_LOG("SPLASH_OK");
+    } else {
+        smoke_fail("splash was not displayed");
+    }
+}
+
+void ps2_smoke_game_movie_finished(const char* name, int frames, int dropped)
+{
+    bool cut = s_boot_cut_sent;
+
+    if (!s_boot_active || name == NULL) {
+        return;
+    }
+
+    if (smoke_boot_is_movie(name, "iplogo.mve")) {
+        s_boot_iplogo_ok = cut
+            && frames >= SMOKE_MVE_MIN_FRAMES
+            && frames <= SMOKE_MVE_MAX_CUT_FRAMES;
+        SMOKE_LOG("MVE_CLOSED name=iplogo.mve frames=%d dropped=%d", frames, dropped);
+        if (!s_boot_iplogo_ok) {
+            smoke_fail("iplogo.mve: frames=%d cut=%d", frames, cut ? 1 : 0);
+        }
+    } else if (smoke_boot_is_movie(name, "intro.mve")) {
+        s_boot_intro_ok = cut
+            && frames >= SMOKE_MVE_MIN_FRAMES
+            && frames <= SMOKE_MVE_MAX_CUT_FRAMES;
+        SMOKE_LOG("MVE_CLOSED name=intro.mve frames=%d dropped=%d", frames, dropped);
+        if (!s_boot_intro_ok) {
+            smoke_fail("intro.mve: frames=%d cut=%d", frames, cut ? 1 : 0);
+        }
+    }
+}
+
+void ps2_smoke_boot_movies_done(void)
+{
+    if (!s_boot_active) {
+        return;
+    }
+
+    if (!s_boot_iplogo_ok) {
+        smoke_fail("iplogo.mve did not reach %d..%d frames with a simulated cut",
+            SMOKE_MVE_MIN_FRAMES, SMOKE_MVE_MAX_CUT_FRAMES);
+    }
+    if (!s_boot_intro_ok) {
+        smoke_fail("intro.mve did not reach %d..%d frames with a simulated cut",
+            SMOKE_MVE_MIN_FRAMES, SMOKE_MVE_MAX_CUT_FRAMES);
+    }
+
+    if (s_fail_count == 0) {
+        SMOKE_LOG("MVE_SEQUENCE_OK");
+    }
+
+    s_boot_stage = SMOKE_BOOT_MENU;
+    s_boot_menu_seen = false;
+    s_boot_menu_start = 0;
+    s_boot_menu_exit_sent = false;
+}
+
+void ps2_smoke_boot_menu_result(int rc)
+{
+    if (!s_boot_active) {
+        return;
+    }
+
+    if (rc != MAIN_MENU_EXIT) {
+        smoke_fail("main menu returned %d instead of MAIN_MENU_EXIT", rc);
+    } else {
+        SMOKE_LOG("MENU_LOOP_OK");
+    }
+
+    s_boot_stage = SMOKE_BOOT_DONE;
+    s_boot_active = false;
+    smoke_final_verdict();
+}
+
+static void smoke_boot_tick(unsigned int now)
+{
+    int serial;
+    const char* name;
+
+    if (!s_boot_active) {
+        return;
+    }
+
+    /* The START press is sampled by the poll that follows this tick. Release
+     * it on the next tick so the following movie/menu does not inherit it. */
+    if (s_boot_release_pending) {
+        ps2_input_smoke_release();
+        s_boot_release_pending = false;
+    }
+
+    if ((int)(now - s_boot_start) >= (int)SMOKE_BOOT_TIMEOUT_MS) {
+        smoke_fail("boot flow timeout after %u ms", now - s_boot_start);
+        smoke_boot_abort();
+        return;
+    }
+
+    if (s_boot_stage == SMOKE_BOOT_MOVIES) {
+        serial = ps2_smoke_game_movie_serial();
+        name = ps2_smoke_game_movie_name();
+
+        if (serial != s_boot_serial) {
+            s_boot_serial = serial;
+            s_boot_movie_name = name;
+            s_boot_movie_start = now;
+            s_boot_last_logged_frames = 0;
+            s_boot_cut_sent = false;
+
+            if (smoke_boot_is_movie(name, "iplogo.mve")) {
+                SMOKE_LOG("MVE_START name=iplogo.mve serial=%d", serial);
+            } else if (smoke_boot_is_movie(name, "intro.mve")) {
+                SMOKE_LOG("MVE_START name=intro.mve serial=%d", serial);
+            } else {
+                smoke_fail("unexpected movie %s", name != NULL ? name : "(null)");
+                smoke_boot_abort();
+                return;
+            }
+        }
+
+        if (s_boot_movie_name != NULL) {
+            int frames;
+            int dropped;
+
+            MVE_rmFrameCounts(&frames, &dropped);
+
+            if (!s_boot_cut_sent) {
+                if (frames >= SMOKE_MVE_PROGRESS_FRAMES
+                    && frames - s_boot_last_logged_frames >= SMOKE_MVE_PROGRESS_FRAMES) {
+                    SMOKE_LOG("MVE_PLAYING name=%s frames=%d", s_boot_movie_name, frames);
+                    s_boot_last_logged_frames = frames;
+                }
+
+                if (frames >= SMOKE_MVE_MIN_FRAMES) {
+                    SMOKE_LOG("MVE_CUT name=%s frames=%d", s_boot_movie_name, frames);
+                    ps2_input_smoke_press(PAD_START);
+                    s_boot_release_pending = true;
+                    s_boot_cut_sent = true;
+                }
+            }
+
+            if ((int)(now - s_boot_movie_start) >= (int)SMOKE_MVE_MOVIE_TIMEOUT_MS) {
+                smoke_fail("%s timeout after %u ms (%d frames)",
+                    s_boot_movie_name, now - s_boot_movie_start, frames);
+                smoke_boot_abort();
+                return;
+            }
+        }
+    } else if (s_boot_stage == SMOKE_BOOT_MENU) {
+        if (!s_boot_menu_seen) {
+            s_boot_menu_seen = true;
+            s_boot_menu_start = now;
+            SMOKE_LOG("MENU_REACHED");
+        }
+
+        if (!s_boot_menu_exit_sent
+            && (int)(now - s_boot_menu_start) >= (int)SMOKE_MENU_DWELL_MS) {
+            SMOKE_LOG("MENU_EXIT_SENT");
+            ps2_input_smoke_press(PAD_START);
+            s_boot_release_pending = true;
+            s_boot_menu_exit_sent = true;
+        }
+    }
+}
+#endif /* PS2_DEV_SMOKE_MVE */
+
 /* ---- Driver ---- */
 
 int ps2_smoke_main(void)
@@ -1785,6 +2032,13 @@ static void smoke_tick_impl(void)
     if (sceSifRpcDumpInvalidCompletion != nullptr) {
         sceSifRpcDumpInvalidCompletion();
     }
+
+#if defined(PS2_DEV_SMOKE_MVE)
+    now = ps2_time_ms();
+    if (s_boot_active) {
+        smoke_boot_tick(now);
+    }
+#endif
 
     if (!s_active) {
         return;

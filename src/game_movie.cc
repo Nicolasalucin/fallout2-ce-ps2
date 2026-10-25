@@ -13,8 +13,10 @@
 #include "mouse.h"
 #include "movie.h"
 #include "movie_effect.h"
+#include "movie_lib.h"
 #include "palette.h"
 #include "platform_compat.h"
+#include "ps2_smoke.h"
 #include "settings.h"
 #include "svga.h"
 #include "text_font.h"
@@ -140,12 +142,36 @@ int gameMoviesSave(File* stream)
 }
 
 // gmovie_play
+#ifdef PS2_DEV_SMOKE_TEST
+static int gSmokeMovieSerial;
+static const char* gSmokeMovieName;
+
+int ps2_smoke_game_movie_serial(void)
+{
+    return gSmokeMovieSerial;
+}
+
+const char* ps2_smoke_game_movie_name(void)
+{
+    return gSmokeMovieName;
+}
+#endif
+
 // 0x44E690
 int gameMoviePlay(int movie, int flags)
 {
     gGameMovieIsPlaying = true;
 
     const char* movieFileName = gMovieFileNames[movie];
+
+#ifdef PS2_DEV_SMOKE_TEST
+    /* Keep the last name/serial after the movie ends: the smoke tick closes
+     * the previous movie when the serial changes, which happens on the first
+     * input poll of the next one. */
+    gSmokeMovieSerial++;
+    gSmokeMovieName = movieFileName;
+#endif
+
     debugPrint("\nPlaying movie: %s\n", movieFileName);
 
     const char* language = settings.system.language.c_str();
@@ -322,6 +348,13 @@ int gameMoviePlay(int movie, int flags)
      * and store the first frames presented with the restored palette. */
     ps2_video_capture(NULL, 0, 0);
     ps2_video_capture("mve_after", 2, 1);
+#endif
+
+#if defined(PS2_DEV_SMOKE_TEST) && defined(PS2_DEV_SMOKE_MVE)
+    int smokeFrameCount;
+    int smokeDroppedCount;
+    MVE_rmFrameCounts(&smokeFrameCount, &smokeDroppedCount);
+    ps2_smoke_game_movie_finished(movieFileName, smokeFrameCount, smokeDroppedCount);
 #endif
 
     gGameMovieIsPlaying = false;

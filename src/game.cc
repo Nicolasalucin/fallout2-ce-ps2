@@ -46,6 +46,7 @@
 #include "platform_compat.h"
 #include "preferences.h"
 #include "proto.h"
+#include "ps2_smoke.h"
 #include "queue.h"
 #include "random.h"
 #include "scripts.h"
@@ -186,6 +187,12 @@ int gameInitWithOptions(const char* windowTitle, bool isMapper, int font, int a4
     // SFALL: Allow to skip splash screen
     int skipOpeningMovies = 0;
     configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, SFALL_CONFIG_SKIP_OPENING_MOVIES_KEY, &skipOpeningMovies);
+
+#if defined(PS2_DEV_SMOKE_TEST) && defined(PS2_DEV_SMOKE_MVE)
+    /* The real boot-flow smoke must exercise the splash even when the test
+     * configuration asks the game to skip the opening movies. */
+    skipOpeningMovies = 0;
+#endif
 
     if (!gIsMapper && skipOpeningMovies < 2) {
         showSplash();
@@ -1548,6 +1555,11 @@ static void showSplash()
 
     internal_free(data);
     internal_free(palette);
+
+#ifdef PS2_DEV_SMOKE_TEST
+    /* Only reached when the splash image was found, decoded and displayed. */
+    ps2_smoke_splash_shown();
+#endif
 
     settings.system.splash = splash + 1;
 }

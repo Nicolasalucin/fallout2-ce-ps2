@@ -29,6 +29,11 @@
  * The harness logs [SMOKE]/[PERF] lines to the EE console and terminates the
  * ELF with exit(), so tools/run_smoke.sh can grep the verdict out of the
  * emulator log without any user interaction.
+ *
+ * -DPS2_DEV_SMOKE_MVE=ON selects the real boot-flow variant instead: the
+ * engine runs showSplash() -> iplogo.mve -> intro.mve -> main menu, the tick
+ * cuts each movie after 150 frames with a simulated START press, and the
+ * real main menu loop is exited the same way once it is reached.
  */
 
 #ifdef PS2_DEV_SMOKE_TEST
@@ -53,6 +58,30 @@ namespace fallout {
 /* Replaces the movies + main menu flow when the harness is compiled in.
  * Never returns. */
 int ps2_smoke_main(void);
+
+/* Splash completion flag, set by showSplash() only after the splash image was
+ * actually displayed. The MVE smoke build uses it to prove the real boot
+ * sequence started with the splash and not with a skipped screen. */
+void ps2_smoke_splash_shown(void);
+int ps2_smoke_splash_was_shown(void);
+
+#if defined(PS2_DEV_SMOKE_MVE)
+/* Real boot-flow smoke (PS2_DEV_SMOKE_MVE): falloutMain() falls through to the
+ * normal splash -> iplogo -> intro -> main menu path instead of returning to
+ * the suite. The tick injects the cut after 150 frames of each movie. */
+void ps2_smoke_boot_begin(void);
+void ps2_smoke_boot_movies_done(void);
+void ps2_smoke_boot_menu_result(int rc);
+
+/* Current/last movie name and serial exported by game_movie.cc so the tick
+ * can tell iplogo from intro without relying on call order. */
+int ps2_smoke_game_movie_serial(void);
+const char* ps2_smoke_game_movie_name(void);
+
+/* Called by gameMoviePlay() after the movie loop finished, with the final
+ * MVE frame/drop counters. */
+void ps2_smoke_game_movie_finished(const char* name, int frames, int dropped);
+#endif
 
 } // namespace fallout
 #endif
