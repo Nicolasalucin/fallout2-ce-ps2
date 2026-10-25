@@ -11,8 +11,10 @@
 #   1. Verifies the source ELF exists and is a release build (no smoke markers)
 #   2. Copies the ELF to dist/FALLOUT2/
 #   3. Verifies the ELF contains hardening strings
-#   4. Creates the ZIP from dist/FALLOUT2/
-#   5. Prints SHA-256 of both ELF and ZIP
+#   4. Rejects commercial game data and validates SYSTEM.CNF/README
+#   5. Generates and verifies SHA256SUMS for the release directory
+#   6. Creates the ZIP from dist/FALLOUT2/
+#   7. Prints SHA-256 of ELF, SHA256SUMS and ZIP
 
 set -euo pipefail
 
@@ -93,19 +95,35 @@ if ! cmp -s "${ELF}" "${DIST_DIR}/FALLOUT2.ELF"; then
 fi
 echo -e "${GREEN}[make_dist] OK: dist ELF matches build ELF${NC}"
 
-# 8. Create ZIP from dist/ (reproducible)
+# 8. Reject commercial assets and verify the release metadata.
+tools/audit_release_assets.sh "${VERSION}" "${DIST_DIR}"
+
+# 9. Generate SHA256SUMS for every file in the release directory. The
+#    checksum file itself is excluded so it can be verified in place.
+(
+    cd "${DIST_DIR}"
+    find . -type f ! -name SHA256SUMS -printf '%P\0' \
+        | LC_ALL=C sort -z \
+        | xargs -0 sha256sum > SHA256SUMS
+    sha256sum -c SHA256SUMS > /dev/null
+)
+echo -e "${GREEN}[make_dist] OK: SHA256SUMS generated and verified${NC}"
+
+# 10. Create ZIP from dist/ (includes SHA256SUMS)
 rm -f "${ZIP}"
 ( cd dist && python3 -m zipfile -c "fallout2-ce-ps2-v${VERSION}.zip" FALLOUT2 )
 echo "[make_dist] Created ZIP: ${ZIP}"
 
-# 9. Print SHA-256
+# 11. Print SHA-256
 echo ""
 echo "=== SHA-256 CHECKSUMS ==="
 BUILD_SHA=$(sha256sum "${ELF}" | awk '{print $1}')
 ELF_SHA=$(sha256sum "${DIST_DIR}/FALLOUT2.ELF" | awk '{print $1}')
+SUMS_SHA=$(sha256sum "${DIST_DIR}/SHA256SUMS" | awk '{print $1}')
 ZIP_SHA=$(sha256sum "${ZIP}" | awk '{print $1}')
 echo "build ${ELF}: ${BUILD_SHA}"
 echo "dist  ${DIST_DIR}/FALLOUT2.ELF: ${ELF_SHA}"
+echo "dist  ${DIST_DIR}/SHA256SUMS: ${SUMS_SHA}"
 echo "fallout2-ce-ps2-v${VERSION}.zip: ${ZIP_SHA}"
 if [[ "${BUILD_SHA}" != "${ELF_SHA}" ]]; then
     echo -e "${RED}[make_dist] ERROR: build/dist ELF SHA-256 differ${NC}" >&2
@@ -114,7 +132,7 @@ fi
 echo -e "${GREEN}[make_dist] OK: build and dist ELF SHA-256 are identical${NC}"
 echo ""
 
-# 10. Verify ZIP contents
+# 12. Verify ZIP contents
 echo "=== ZIP CONTENTS ==="
 python3 -c "
 import zipfile
@@ -126,8 +144,8 @@ echo ""
 
 echo -e "${GREEN}[make_dist] Bundle ready: ${ZIP}${NC}"
 echo -e "${YELLOW}Next steps:${NC}"
-echo "  git add dist/FALLOUT2/FALLOUT2.ELF dist/fallout2-ce-ps2-v${VERSION}.zip"
+echo "  git add dist/FALLOUT2 tools/make_dist.sh tools/audit_release_assets.sh"
 echo "  git commit -m 'release: Fallout 2 CE PS2 v${VERSION}'"
-echo "  git tag -a v${VERSION}-ps2 -m 'Fallout 2 CE PS2 v${VERSION}: hardware boot hardening'"
-echo "  git push origin ps2 && git push origin v${VERSION}-ps2"
-echo "  gh release create v${VERSION}-ps2 ${ZIP} --latest --title 'Fallout 2 CE PS2 v${VERSION} — Hardware Boot Hardening' --notes-file <notes.md>"
+echo "  git tag -a v${VERSION} -m 'Release v${VERSION} — Fix unaligned MIPS access in MVE demuxer for real PS2 hardware'"
+echo "  git push origin ps2 && git push origin v${VERSION}"
+echo "  gh release create v${VERSION} ${ZIP} --latest --title 'Fallout 2 CE PS2 v${VERSION}' --notes-file <notes.md>"

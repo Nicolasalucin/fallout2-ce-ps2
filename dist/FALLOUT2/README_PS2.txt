@@ -2,7 +2,7 @@ Fallout 2: A Post Nuclear Role Playing Game
 PS2 Port - Classic Edition
 
 Build: Classic Edition (fallout2-ce-ps2)
-Version: 1.0.2 STABLE (release v1.0.2-ps2)
+Version: 1.0.3 STABLE (release v1.0.3)
 Platform: PlayStation 2 (PAL/NTSC, deteccion automatica)
 Media: DVD-R / USB (mass:) / MX4SIO / HDD (PFS)
 
@@ -11,9 +11,17 @@ INSTALACION / INSTALLATION
 ================================================================================
 
 USB / MX4SIO (RECOMENDADO):
-1. Copia la carpeta 'FALLOUT2' a la raiz de tu USB formateado en FAT32
-   (o a la particion MX4SIO).
-2. Usa OPL / wLaunchELF / FMCB para lanzar FALLOUT2.ELF
+1. Copia la carpeta 'FALLOUT2' completa a la raiz de tu USB formateado en
+   FAT32 (o a la particion MX4SIO). La ruta final debe ser mass:/FALLOUT2/.
+2. Arranca con Open PS2 Loader (OPL), wLaunchELF o FMCB y ejecuta:
+     mass:/FALLOUT2/FALLOUT2.ELF
+   En OPL podes usar "Apps" o el navegador de archivos; en wLaunchELF
+   navega a mass:/FALLOUT2/ y selecciona FALLOUT2.ELF.
+3. SYSTEM.CNF ya viene configurado con:
+     BOOT2 = mass:/FALLOUT2/FALLOUT2.ELF
+   (util si tu loader arranca el directorio como si fuera un disco).
+4. No hace falta copiar modulos .IRX: audsrv, usbd, usbhdfsd, bdm,
+   usbmass_bd, bdmfs_fatfs, sio2man y mx4sio_bd van embebidos en el ELF.
 
 DVD-R:
 1. Graba la carpeta 'FALLOUT2' en un DVD-R (modo ISO9660 + UDF).
@@ -26,20 +34,46 @@ HDD (PFS):
 LAYOUT ESPERADO EN USB (FAT32 con MBR):
 mass:/FALLOUT2/
   FALLOUT2.ELF       (este ejecutable)
+  SYSTEM.CNF         (BOOT2 = mass:/FALLOUT2/FALLOUT2.ELF)
+  README_PS2.txt     (este archivo)
+  LICENSE.md         (licencia del port)
+  THIRD_PARTY_LICENSES/ (licencias de ps2sdk, gsKit, SDL2, zlib y fpattern)
+  SHA256SUMS         (hashes de los archivos de esta release)
   fallout2.cfg       (configuracion, se crea automaticamente)
-  master.dat         (obligatorio, minusculas o mayusculas)
-  critter.dat        (obligatorio, minusculas o mayusculas)
+  master.dat         (OBLIGATORIO - lo aporta el usuario)
+  critter.dat        (OBLIGATORIO - lo aporta el usuario)
   data/              (opcional: mods, arte suelto, parches)
   patch000.dat       (opcional: parche oficial)
   PS2VIDEO.CFG       (opcional: forzar 'mode=pal' o 'mode=ntsc')
   saves/             (se crea solo al guardar)
   caps/              (capturas de video opcionales)
 
+IMPORTANTE - DATOS DEL JUEGO:
+Esta release NO incluye master.dat, critter.dat, archivos .MVE ni musica.
+Para jugar necesitas tu propia copia legal de Fallout 2 (GOG, Steam o CDs
+originales) y debes copiar master.dat y critter.dat a mass:/FALLOUT2/.
+El port no descarga ni distribuye assets comerciales.
+
 El port busca los datos en todos los mass disponibles
 (mass:/, mass0:/, mass1:/, mass2:/, mass3:/), en mc0:/, cdrom0:/ y
 hdd0:/FALLOUT2/, tanto en la raiz del dispositivo como dentro de una
 carpeta FALLOUT2/. El VFS es case-insensitive: los archivos pueden estar
 en minusculas, mayusculas o mixtas (el media oficial usa minusculas).
+
+================================================================================
+CAMBIOS v1.0.3 / CHANGELOG
+================================================================================
+
+- Fix de alineacion MIPS en el demuxer MVE: los headers de chunk y los
+  payloads de audio/video ya no se leen ni escriben con accesos de 32/16
+  bits potencialmente desalineados. Esto evita excepciones AdEL/AdES
+  ("unaligned address") en hardware PS2 real durante iplogo.mve, intro.mve
+  y cualquier otra movie MVE.
+- El flujo de arranque real splash -> iplogo.mve -> intro.mve -> menu
+  principal fue validado en PCSX2 strict con el fix aplicado.
+- Sin cambios en el formato de saves ni en los datos del juego.
+- Release de produccion: ELF stripped, sin harness de smoke ni simbolos
+  de diagnostico.
 
 ================================================================================
 VIDEO / REGION
@@ -112,7 +146,9 @@ Referencia medida en PCSX2 strict (puede variar en hardware real):
 PROBLEMAS CONOCIDOS / KNOWN ISSUES
 ================================================================================
 
-- Intros MVE: Paleta restaurada correctamente tras video
+- Intros MVE: fix de alineacion MIPS incluido en v1.0.3 (iplogo/intro).
+  Si en hardware real aparece una pantalla fatal AdEL/AdES, adjunta el
+  debug.log y el modelo de PS2.
 - OSK (teclado virtual): Funciona para nombres de save
 - Skilldex: Arreglado (antes TLB Miss / unaligned address)
 - Tour de mapas: entre ~34 y ~52 FPS en PCSX2 strict segun el mapa
@@ -199,6 +235,9 @@ PS2 Port: Nicolas Salucin (nicolasalucin)
   - v1.0.2: VFS sin listados sinteticos, sondeo USB siempre activo,
     pila 1 MB, excepciones R5900 con pantalla fatal, guard SIF RPC completo
     (_fio_intr + _fio_read_intr), watchdog GS, log cap 4 MB
+  - v1.0.3: demuxer MVE a prueba de accesos desalineados en R5900
+    (get/put_unaligned via memcpy), validado con el flujo real de arranque
+    splash -> iplogo -> intro -> menu en PCSX2 strict
 
 AI-Assisted Development:
   - Arquitectura bajo nivel (Gemini / DeepSeek / Claude via OpenCode)
@@ -224,3 +263,41 @@ LICENCIA / LICENSE
 Este es un port de ingenieria inversa para preservacion y estudio.
 Requiere copia original de Fallout 2 (GOG / Steam / CD).
 No incluye assets originales - usa tu 'master.dat' / 'critter.dat'.
+
+Licencia del port:
+  LICENSE.md  - Sustainable Use License v1.0
+  El codigo del port se distribuye sin costo y solo para uso personal o
+  no comercial. No se permite venderlo ni quitar los avisos de licencia.
+
+Licencias de terceros incluidas en THIRD_PARTY_LICENSES/:
+  ps2sdk.txt   - Academic Free License v2.0 (ps2sdk: fileio, libpad,
+                 audsrv, usbd, usbhdfsd, bdm, bdmfs_fatfs, sio2man, etc.)
+  gskit.txt    - Academic Free License v2.0 (gsKit + dmaKit)
+  sdl2.txt     - zlib License (SDL2)
+  zlib.txt     - zlib License (zlib)
+  fpattern.txt - MIT License (fpattern)
+
+El ELF enlaza estaticamente ps2sdk, gsKit, dmaKit, zlib y fpattern.
+La licencia de SDL2 se incluye para cubrir el codigo fuente del engine y
+el subconjunto SDL2 usado por el port.
+Los modulos IRX de ps2sdk (audsrv, usbd, usbhdfsd, bdm, usbmass_bd,
+bdmfs_fatfs, sio2man, mx4sio_bd) van embebidos en el ejecutable y se cargan
+en el IOP al arrancar; no se distribuyen como archivos sueltos.
+
+Fallout 2 es una marca registrada de Interplay Entertainment Corp.
+Este proyecto no esta afiliado ni respaldado por Interplay, Bethesda
+Softworks ni Black Isle Studios.
+
+================================================================================
+VERIFICACION DE INTEGRIDAD / CHECKSUMS
+================================================================================
+
+La release incluye SHA256SUMS con el hash de cada archivo. Para verificar
+en Linux/macOS:
+
+  cd FALLOUT2
+  sha256sum -c SHA256SUMS
+
+En Windows (PowerShell) podes comparar manualmente:
+
+  Get-FileHash FALLOUT2.ELF -Algorithm SHA256
